@@ -78,8 +78,13 @@ class ADKAgentExecutor(AgentExecutor):
             event_stream = self._run_agent(session_id, current_message)
 
             function_calls_to_execute = []
+            error_event = None
 
             async for event in event_stream:
+                if event.error_code:
+                    error_event = event
+                    continue
+
                 if event.is_final_response():
                     # The agent is done, send the final result and terminate.
                     parts = []
@@ -107,6 +112,11 @@ class ADKAgentExecutor(AgentExecutor):
                     )
                 else:
                     logger.debug("Skipping empty event: %s", event)
+
+            if error_event:
+                raise RuntimeError(
+                    f"Agent run failed: {error_event.error_code} {error_event.error_message}"
+                )
 
             if not function_calls_to_execute:
                 # The stream ended without a final response or a tool call.
@@ -246,11 +256,17 @@ class ADKAgentExecutor(AgentExecutor):
                 parts=convert_a2a_parts_to_genai(context.message.parts)
             )
 
-        await self._process_request(
-            user_message,
-            session.id,
-            task_updater,
-        )
+        try:
+            await self._process_request(
+                user_message,
+                session.id,
+                task_updater,
+            )
+        except KyaPaymentRequiredException:
+            raise
+        except Exception:
+            logger.exception("Agent run failed")
+            await task_updater.failed()
 
         logger.debug(f"[{self._card.name}] execute exiting")
 
