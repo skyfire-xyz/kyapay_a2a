@@ -13,8 +13,6 @@
 # limitations under the License.
 from typing import Callable, Union
 
-from numpy import number
-
 import httpx
 from a2a.client import A2AClient
 from a2a.types import (
@@ -47,7 +45,7 @@ class RemoteAgentConnections:
 
     async def send_message(
         self,
-        id: number | str,
+        id: str | int,
         request: MessageSendParams,
         task_callback: TaskUpdateCallback | None,
     ) -> Task | Message | None:

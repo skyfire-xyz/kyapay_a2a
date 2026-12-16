@@ -42,6 +42,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync python -m compileall -q -x '(^|/)\.venv/' .
       - run: uv run --no-sync python -c "import server.__main__"
+      - run: SKYFIRE_API_KEY=unused uv run --no-sync python -c "import client_agent"
 
   ci:
     name: ci
