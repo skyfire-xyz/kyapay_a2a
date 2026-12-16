@@ -18,6 +18,7 @@ from abc import ABCMeta, abstractmethod
 from typing import Optional, Dict, List
 
 from a2a.server.tasks import TaskUpdater
+from a2a.types import Part, TextPart
 
 from .base import KyaPayBaseExecutor
 from ..types import (
@@ -232,43 +233,38 @@ class KyaPayServerExecutor(KyaPayBaseExecutor, metaclass=ABCMeta):
         ).model_dump(by_alias=True)
         logger.info(f"Added payment requirements to task.status.message.metadata: {task.status.message.metadata}")
 
-        #charge the payment
         try:
             logger.info("Calling self.charge_payment...")
             charge_response = await self.charge_payment(
                 payment_token, payment_requirements.token_amount
             )
-            logger.info(
-                f"Charge response: {charge_response.model_dump_json(indent=2)}"
-            )
-            if charge_response.success:
-                logger.info("Charge successful. Recording payment success.")
-                task = self.utils.record_payment_success(task, charge_response)
-
-                self._payment_requirements_store.pop(task.id, None)
-            else:
-                logger.warning(f"Charge failed: {charge_response.error_reason}")
-                error_code = (
-                    KyaPayErrorCode.INSUFFICIENT_FUNDS
-                    if "insufficient" in (charge_response.error_reason or "").lower()
-                    else KyaPayErrorCode.SETTLEMENT_FAILED
-                )
-                task = self.utils.record_payment_failure(
-                    task, error_code, charge_response
-                )
-
-                self._payment_requirements_store.pop(task.id, None)
-            await event_queue.enqueue_event(task)
-            logger.info("Charge processing finished.")
         except Exception as e:
             logger.error(f"Exception during charge: {e}", exc_info=True)
             return await self._fail_payment(
                 task,
-                KyaPayErrorCode.SETTLEMENT_FAILED,
+                KyaPayErrorCode.CHARGE_FAILED,
                 f"Charge failed: {e}",
                 event_queue,
             )
-        
+
+        logger.info(f"Charge response: {charge_response.model_dump_json(indent=2)}")
+        if not charge_response.success:
+            error_reason = charge_response.error_reason or "Charge failed"
+            logger.warning(f"Charge failed: {error_reason}")
+            error_code = (
+                KyaPayErrorCode.INSUFFICIENT_FUNDS
+                if "insufficient" in error_reason.lower()
+                else KyaPayErrorCode.CHARGE_FAILED
+            )
+            return await self._fail_payment(
+                task, error_code, error_reason, event_queue
+            )
+
+        logger.info("Charge successful. Recording payment success.")
+        task = self.utils.record_payment_success(task, charge_response)
+        self._payment_requirements_store.pop(task.id, None)
+        await event_queue.enqueue_event(task)
+
         # Only execute the delegate agent AFTER successful charge
         # Re-add the payment requirements to metadata (record_payment_success removes them as "cleanup")
         # The delegate agent needs access to the resource URL to deliver it to the user
@@ -285,8 +281,16 @@ class KyaPayServerExecutor(KyaPayBaseExecutor, metaclass=ABCMeta):
         except Exception as e:
             # Note: Payment was already charged, so this is a delivery failure, not a payment failure
             logger.error(f"Exception during delegate execution (payment already charged): {e}", exc_info=True)
-            # We don't fail the payment here since the charge already succeeded
-            # The user paid but delivery failed - this needs manual resolution
+            # The task fails but keeps its completed payment status and receipt for manual resolution
+            updater = TaskUpdater(event_queue, task.id, task.context_id)
+            await updater.failed(
+                message=updater.new_agent_message(
+                    parts=[
+                        Part(root=TextPart(text="Payment completed, but delivery failed."))
+                    ],
+                    metadata=task.status.message.metadata,
+                )
+            )
 
 
     def _extract_payment_requirements_from_context(
