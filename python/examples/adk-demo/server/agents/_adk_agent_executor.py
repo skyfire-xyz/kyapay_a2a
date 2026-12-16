@@ -231,9 +231,13 @@ class ADKAgentExecutor(AgentExecutor):
                 .get("accepts", [{}])[0]
                 .get("resource", None)  # NEW field - directly on accepts[0]
             )
+            dataset_id = int(resource.split("/")[-1])
+            dataset = next(
+                dataset for dataset in DAPPIER_DATASETS if dataset["id"] == dataset_id
+            )
             session.state["payment_verified_data"] = {
                 "product": product_name,
-                "resource": DAPPIER_DATASETS[int(resource.split("/")[-1])]["dataUrl"],
+                "resource": dataset["dataUrl"],
                 "status": "SUCCESS",
             }
             print(f"session payment verified data: {session.state['payment_verified_data']}")
