@@ -295,6 +295,9 @@ Remmeber to start by using the `list_remote_agents` tool to see which agents are
             payment_status = self.kyapay.get_payment_status(response_task)
 
             if payment_status == PaymentStatus.PAYMENT_COMPLETED:
+                if response_task.status.state == TaskState.failed:
+                    return "Payment completed, but delivery failed."
+
                 return "Payment successful! Your purchase is complete."
 
             if payment_status == PaymentStatus.PAYMENT_FAILED:
